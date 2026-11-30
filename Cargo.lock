@@ -174,7 +174,7 @@ dependencies = [
 
 [[package]]
 name = "kindle-button-mapper"
-version = "1.8.1"
+version = "1.8.2"
 dependencies = [
  "configparser",
  "env_logger",
