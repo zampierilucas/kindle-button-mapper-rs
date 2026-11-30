@@ -210,7 +210,8 @@ fn device_worker(mut cfg: config::DeviceConfig, mut settings: WorkerSettings) {
     let mut generation = reload::generation();
 
     loop {
-        let handler = InputHandler::new(cfg.name.clone(), cfg.uniq.clone(), cfg.grab, cfg.mouse);
+        let handler = InputHandler::new(cfg.name.clone(), cfg.uniq.clone(), cfg.grab, cfg.mouse)
+            .with_position(cfg.binds_position());
         match handler.open() {
             Ok((mut device, grabbed_at_open)) => {
                 // Only the opened node says whether this is a pad or a
@@ -314,10 +315,7 @@ fn run_event_loop(
     // Non-blocking + poll so we can notice a capture pause while idle.
     set_nonblocking(device.as_raw_fd());
     let ranges = stick_ranges(device);
-    let touch_device = device.properties().contains(evdev::PropType::DIRECT)
-        || device
-            .supported_absolute_axes()
-            .is_some_and(|a| a.contains(evdev::AbsoluteAxisType::ABS_MT_POSITION_X));
+    let mut touch_device = input::reads_strokes(device, !cfg.gesture_mappings.is_empty());
     let mut grab = grab;
     let mut grabbed = grab;
     let mut keyboard = wants_keyboard(cfg, device).then(vkeyboard::hold);
@@ -360,6 +358,7 @@ fn run_event_loop(
                     }
                     *mapper = Mapper::new(&fresh, settings);
                     *cfg = fresh;
+                    touch_device = input::reads_strokes(device, !cfg.gesture_mappings.is_empty());
                     let want = wants_keyboard(cfg, device);
                     if want != keyboard.is_some() {
                         keyboard = want.then(vkeyboard::hold);
@@ -421,7 +420,11 @@ fn run_event_loop(
                 }
                 InputEventKind::Key(key) if key.code() == 330 && touch_device => {  // BTN_TOUCH
                     activity = true;
-                    mapper.handle_touch(event.value() == 1);
+                    match event.value() {
+                        1 => mapper.handle_touch(true),
+                        0 => mapper.handle_touch(false),
+                        _ => {}
+                    }
                 }
                 InputEventKind::Key(key) => {
                     activity = true;
