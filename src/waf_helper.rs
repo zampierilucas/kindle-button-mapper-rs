@@ -529,7 +529,7 @@ fn capture(query: &std::collections::HashMap<String, String>, config_path: &str)
         Err(e) => return (200, json_err(&e)),
     };
     let ranges: Vec<_> = nodes.iter().map(crate::stick_ranges).collect();
-    let contacts: Vec<bool> = nodes.iter().map(reports_contacts).collect();
+    let contacts: Vec<bool> = nodes.iter().map(crate::input::reports_contacts).collect();
     let mut touching = vec![false; nodes.len()];
     let deadzone = crate::config::Config::load(config_path).map_or(50, |c| c.stick_deadzone);
 
@@ -594,18 +594,6 @@ fn capture(query: &std::collections::HashMap<String, String>, config_path: &str)
     }
     drop(lock);
     (200, json_err("timeout"))
-}
-
-/// A remote that reports its buttons as contacts, BTN_TOUCH next to ABS_X and
-/// ABS_Y on a node that is no touchscreen (like an F3 ring), tells them apart
-/// by the contact's motion alone: its tool keys, and the keys that go down
-/// with a contact, BTN_TOUCH among them, are the same for every button.
-pub fn reports_contacts(device: &Device) -> bool {
-    device
-        .supported_keys()
-        .is_some_and(|keys| keys.contains(Key::BTN_TOUCH))
-        && crate::input::reports_position(device.supported_absolute_axes())
-        && !crate::input::is_touchscreen(device)
 }
 
 fn is_tool(key: Key) -> bool {

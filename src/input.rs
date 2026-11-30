@@ -46,8 +46,20 @@ pub fn is_touchscreen(device: &Device) -> bool {
             .is_some_and(|a| a.contains(AbsoluteAxisType::ABS_MT_POSITION_X))
 }
 
+/// A remote that reports its buttons as contacts, BTN_TOUCH next to ABS_X and
+/// ABS_Y on a node that is no touchscreen (like an F3 ring), tells them apart
+/// by the contact's motion alone: its tool keys, and the keys that go down
+/// with a contact, BTN_TOUCH among them, are the same for every button.
+pub fn reports_contacts(device: &Device) -> bool {
+    device
+        .supported_keys()
+        .is_some_and(|keys| keys.contains(Key::BTN_TOUCH))
+        && reports_position(device.supported_absolute_axes())
+        && !is_touchscreen(device)
+}
+
 pub fn reads_strokes(device: &Device, binds_gestures: bool) -> bool {
-    is_touchscreen(device) || (binds_gestures && crate::waf_helper::reports_contacts(device))
+    is_touchscreen(device) || (binds_gestures && reports_contacts(device))
 }
 
 /// A kernel that splits a device per HID application gives every node the
