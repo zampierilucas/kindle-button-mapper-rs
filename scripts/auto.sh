@@ -11,6 +11,7 @@
 #   brightness_toggle - Toggle frontlight off/on
 #   dark_mode_toggle  - KOReader night mode, native system dark mode
 #   menu              - KOReader menu, native toolbar
+#   toggle_status_bar - KOReader footer, native reading progress line
 #
 # KOReader answers on its HTTP Inspector port when it is up, so a delivered
 # event means it is the reader in front of you. Trying it is the probe — a
@@ -47,7 +48,8 @@ case "$CMD" in
     "")
         echo "Usage: $0 <command> [args...]"
         echo "Commands: next_page, prev_page, next_page_tap, prev_page_tap,"
-        echo "          brightness <n>, brightness_toggle, dark_mode_toggle, menu"
+        echo "          brightness <n>, brightness_toggle, dark_mode_toggle, menu,"
+        echo "          toggle_status_bar"
         exit 1
         ;;
 esac
