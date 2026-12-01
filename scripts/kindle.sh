@@ -10,6 +10,7 @@
 #   home              - Go to the home screen
 #   back              - Back / close the current view
 #   toolbar           - Toggle the reader toolbar
+#   toggle_status_bar - Cycle the reading progress line by tapping it
 #   brightness <n>    - Adjust frontlight (positive=up, negative=down)
 #   brightness_toggle - Toggle frontlight off/on
 #   dark_mode_toggle  - Toggle kindle system dark mode for the device
@@ -73,6 +74,9 @@ case "$1" in
         lipc-set-prop com.lab126.appmgrd kppBackButtonPress 1 2>/dev/null \
             || warn "back: appmgrd not reachable"
         ;;
+    toggle_status_bar)
+        "$DIR/tap.sh" 5 98 || warn "toggle_status_bar: cannot tap the screen"
+        ;;
     toolbar)
         state=$(lipc-get-prop com.lab126.winmgr chromeState 2>/dev/null || echo 0)
         if [ "$state" = "0" ]; then
@@ -126,7 +130,7 @@ case "$1" in
     *)
         echo "Usage: $0 <command> [args...]"
         echo "Commands: next_page, prev_page, next_page_tap, prev_page_tap,"
-        echo "          home, back, toolbar,"
+        echo "          home, back, toolbar, toggle_status_bar,"
         echo "          brightness <n>, brightness_toggle, dark_mode_toggle, suspend"
         exit 1
         ;;
