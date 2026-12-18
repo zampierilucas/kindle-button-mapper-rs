@@ -320,6 +320,8 @@ fn run_event_loop(
     let mut touch_device = input::reads_strokes(device, !cfg.gesture_mappings.is_empty());
     let mut grab = grab;
     let mut grabbed = grab;
+    let mut want_grab = reload::device_config(&cfg.id).is_some_and(|c| effective_grab(&c, gamepad));
+    let mut regrabbed = false;
     let mut keyboard = wants_keyboard(cfg, device).then(vkeyboard::hold);
 
     let mut last_poke: Option<Instant> = if settings.keep_awake {
@@ -331,8 +333,9 @@ fn run_event_loop(
 
     loop {
         let current = reload::generation();
-        if current != *generation {
+        if current != *generation || regrabbed {
             *generation = current;
+            regrabbed = false;
             match reload::device_config(&cfg.id) {
                 Some(mut fresh) => {
                     info!("[{}] applying reloaded mappings", cfg.id);
@@ -342,6 +345,7 @@ fn run_event_loop(
                     // Switching who owns the device has to bite now rather
                     // than on the next reconnect, or the toggle looks broken.
                     let want = effective_grab(&fresh, gamepad);
+                    want_grab = want;
                     if want != grab {
                         let changed = if want { device.grab() } else { device.ungrab() };
                         match changed {
@@ -385,6 +389,12 @@ fn run_event_loop(
                 Err(e) => warn!("Cannot re-grab device: {}", e),
             }
             grabbed = true;
+        } else if !paused && want_grab && !grab && device.grab().is_ok() {
+            info!("[{}] the device is free now, holding it", cfg.id);
+            grab = true;
+            grabbed = true;
+            regrabbed = true;
+            continue;
         }
 
         let mut fds = [PollFd::new(
