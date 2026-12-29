@@ -27,7 +27,7 @@ var MapperManager = (function() {
     var reportBusy = false;
 
     var DEVICE_KINDS = ["buttons", "longpress", "dpad", "dpad_longpress", "triggers", "triggers_longpress",
-                        "stick_left", "stick_right", "gestures"];
+                        "stick_left", "stick_right", "gestures", "pointer"];
 
     var _kbdKeys = null;
     function buildKeyboardKeys() {

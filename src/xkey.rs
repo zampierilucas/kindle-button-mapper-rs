@@ -71,17 +71,20 @@ fn is_match(name: &str, prefix: &str, id: &str) -> bool {
     }
 }
 
-struct X {
+pub(crate) struct X {
     sock: UnixStream,
-    root: u32,
+    pub root: u32,
+    pub white: u32,
+    pub black: u32,
+    id_base: u32,
 }
 
 impl X {
-    fn connect() -> io::Result<Self> {
+    pub fn connect() -> io::Result<Self> {
         let sock = UnixStream::connect(SOCKET)?;
         sock.set_read_timeout(Some(TIMEOUT))?;
         sock.set_write_timeout(Some(TIMEOUT))?;
-        let mut x = X { sock, root: 0 };
+        let mut x = X { sock, root: 0, white: 0, black: 0, id_base: 0 };
 
         let mut req = [0u8; 12];
         req[0] = b'l';
@@ -99,17 +102,30 @@ impl X {
         let vendor = read_u16(&setup, 16)? as usize;
         let padded = vendor + (4 - vendor % 4) % 4;
         let formats = *setup.get(21).ok_or_else(short)? as usize;
-        x.root = read_u32(&setup, 32 + padded + formats * 8)?;
+        let screen = 32 + padded + formats * 8;
+        x.root = read_u32(&setup, screen)?;
+        x.white = read_u32(&setup, screen + 8)?;
+        x.black = read_u32(&setup, screen + 12)?;
+        x.id_base = read_u32(&setup, 4)?;
         Ok(x)
     }
 
-    fn request(&mut self, req: &[u8]) -> io::Result<()> {
+    /// The nth resource id this connection may use.
+    pub fn id(&self, n: u32) -> u32 {
+        self.id_base + n
+    }
+
+    pub fn request(&mut self, req: &[u8]) -> io::Result<()> {
         self.sock.write_all(req)
     }
 
-    fn reply(&mut self) -> io::Result<(Vec<u8>, Vec<u8>)> {
+    pub fn reply(&mut self) -> io::Result<(Vec<u8>, Vec<u8>)> {
         let mut head = vec![0u8; 32];
         self.sock.read_exact(&mut head)?;
+        // Every client is sent MappingNotify, asked for or not.
+        while head[0] > 1 {
+            self.sock.read_exact(&mut head)?;
+        }
         if head[0] == 0 {
             return Err(io::Error::other(format!("X error {}", head[1])));
         }
@@ -176,7 +192,7 @@ fn short() -> io::Error {
     io::Error::other("short X reply")
 }
 
-fn read_u16(buf: &[u8], at: usize) -> io::Result<u16> {
+pub(crate) fn read_u16(buf: &[u8], at: usize) -> io::Result<u16> {
     buf.get(at..at + 2)
         .map(|b| u16::from_le_bytes([b[0], b[1]]))
         .ok_or_else(short)

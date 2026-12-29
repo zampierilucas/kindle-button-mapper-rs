@@ -9,6 +9,7 @@ A Rust-based Linux input device event mapper for Kindle e-readers. Maps button p
 - Long press support with separate actions
 - Auto-repeat when buttons are held
 - Recorded stick/touch gestures, bound by name
+- Pointer mode: a gamepad's stick as a mouse, with an on-screen arrow
 - Debouncing to prevent double-triggers
 - Auto-reconnect on device disconnect
 - Optional exclusive device grab
@@ -108,6 +109,11 @@ grab = true
 
 [device.gamepad.gestures]
 # gesture_name = /path/to/script.sh
+
+[device.gamepad.pointer]
+# toggle = BTN_START       # hold to switch between the mappings and the pointer
+# click = BTN_SOUTH
+# speed = 900              # units per second at full tilt
 ```
 
 Devices are matched by identity, never by `/dev/input/eventX` path (that index is
@@ -150,6 +156,17 @@ are the group toggles from a comma list, since KOReader has nothing to toggle wi
 Set `type = mouse` to map a mouse's buttons. Mapped buttons run their action
 instead of clicking; the pointer, wheel and unmapped buttons keep working as a
 normal mouse.
+
+Add a `pointer` section to use a gamepad as a mouse, for the parts of the
+interface no action reaches. Hold `toggle` for 0.65 s to enter or leave pointer
+mode. There the left stick moves an arrow, the D-pad nudges it, the right stick
+sends one wheel step per push, which not every screen reacts to, and `click` is
+the left button. Other buttons keep their mappings. `speed` is before X's own
+pointer acceleration, which about doubles it. A short press of `toggle` still
+runs its own mapping, on release, but a `longpress` mapping on it never fires.
+The section needs both keys, and they have to differ. The right stick is read
+from `ABS_RX`/`ABS_RY`, so a pad that reports it as `ABS_Z`/`ABS_RZ` cannot
+scroll. KOReader reads input itself and does not follow the pointer.
 
 Set `key_repeat` to `delay_ms,rate_per_second` (e.g. `250,20`) to make a held
 key repeat. The firmware starts X with `-ardelay 0 -arinterval 0`, so nothing
