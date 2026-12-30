@@ -14,6 +14,10 @@ const BIND_ADDR: &str = "127.0.0.1:8322";
 const INPUT_DIR: &str = "/dev/input";
 const INITCTL: &str = "/sbin/initctl";
 const SERVICE: &str = "kindle-button-mapper";
+const RELEASES_LATEST_URL: &str =
+    "https://github.com/zampierilucas/kindle-button-mapper-rs/releases/latest";
+const UPDATE_CACHE_OK_SECS: u64 = 3600;
+const UPDATE_CACHE_ERR_SECS: u64 = 300;
 
 // (kind, id, label) — kind matches the tab in the WAF action picker and
 // selects the script the binding is written against. "auto" routes at press
@@ -66,6 +70,7 @@ const ACTIONS: &[(&str, &str, &str)] = &[
 ];
 
 static CAPTURE_LOCK: Mutex<()> = Mutex::new(());
+static UPDATE_CACHE: Mutex<Option<(Instant, bool, String)>> = Mutex::new(None);
 
 // Clears the capture pause flag on every capture() exit path.
 struct PauseGuard;
@@ -115,6 +120,7 @@ fn route(method: &str, path: &str, body: &str, config_path: &str) -> (u16, Strin
     match (method, route) {
         ("GET", "/") | ("GET", "/health") => (200, json_ok()),
         ("GET", "/status") => (200, status_json(config_path)),
+        ("GET", "/update-check") => (200, update_check_json(&query)),
         ("GET", "/koreader/status") => (200, koreader_status_json()),
         ("GET", "/logs") => (200, logs_text()),
         ("GET", "/config") => match fs::read_to_string(config_path) {
@@ -384,6 +390,135 @@ fn status_json(config_path: &str) -> String {
         env!("CARGO_PKG_VERSION"),
         env!("BUILD_SHA")
     )
+}
+
+fn parse_semver(version: &str) -> Option<Vec<u32>> {
+    let s = version.trim().trim_start_matches(['v', 'V']);
+    let core = s.split(['-', '+']).next().unwrap_or("").trim();
+    if core.is_empty() {
+        return None;
+    }
+    let mut nums = Vec::new();
+    for part in core.split('.') {
+        nums.push(part.parse::<u32>().ok()?);
+    }
+    Some(nums)
+}
+
+fn is_newer_version(latest: &str, current: &str) -> bool {
+    let (Some(mut lv), Some(mut cv)) = (parse_semver(latest), parse_semver(current)) else {
+        return false;
+    };
+    let width = lv.len().max(cv.len());
+    lv.resize(width, 0);
+    cv.resize(width, 0);
+    lv > cv
+}
+
+fn extract_tag_from_headers(headers: &str) -> Option<(String, String)> {
+    const MARKER: &str = "/releases/tag/";
+    for line in headers.lines() {
+        if let Some((name, rest)) = line.split_once(':') {
+            if name.trim().eq_ignore_ascii_case("location") {
+                let url = rest.trim();
+                if let Some(idx) = url.find(MARKER) {
+                    let after = &url[idx + MARKER.len()..];
+                    let tag = after
+                        .split(['?', '#'])
+                        .next()
+                        .unwrap_or("")
+                        .trim_matches('/');
+                    if !tag.is_empty() {
+                        return Some((tag.to_string(), url.to_string()));
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+fn update_check_json(query: &std::collections::HashMap<String, String>) -> String {
+    let force = query
+        .get("force")
+        .map(|v| matches!(v.as_str(), "1" | "true" | "yes"))
+        .unwrap_or(false);
+
+    if !force {
+        if let Ok(guard) = UPDATE_CACHE.lock() {
+            if let Some((checked_at, ok, ref cached)) = *guard {
+                let ttl = if ok {
+                    Duration::from_secs(UPDATE_CACHE_OK_SECS)
+                } else {
+                    Duration::from_secs(UPDATE_CACHE_ERR_SECS)
+                };
+                if checked_at.elapsed() < ttl {
+                    return cached.clone();
+                }
+            }
+        }
+    }
+
+    let current = env!("CARGO_PKG_VERSION");
+    let (ok, json) = match Command::new("curl")
+        .args([
+            "-sS",
+            "-I",
+            "--connect-timeout",
+            "5",
+            "--max-time",
+            "8",
+            RELEASES_LATEST_URL,
+        ])
+        .output()
+    {
+        Ok(out) if out.status.success() => {
+            let headers = String::from_utf8_lossy(&out.stdout);
+            if let Some((tag, url)) = extract_tag_from_headers(&headers) {
+                let latest = tag.trim_start_matches(['v', 'V']);
+                let update_available = is_newer_version(latest, current);
+                (
+                    true,
+                    format!(
+                        "{{\"ok\":true,\"current\":\"{}\",\"latest\":\"{}\",\"update_available\":{},\"url\":\"{}\"}}",
+                        esc(current),
+                        esc(latest),
+                        update_available,
+                        esc(&url)
+                    ),
+                )
+            } else {
+                (
+                    false,
+                    format!(
+                        "{{\"ok\":false,\"current\":\"{}\",\"update_available\":false,\"error\":\"no release tag found\"}}",
+                        esc(current)
+                    ),
+                )
+            }
+        }
+        Ok(out) => (
+            false,
+            format!(
+                "{{\"ok\":false,\"current\":\"{}\",\"update_available\":false,\"error\":\"offline (curl {})\"}}",
+                esc(current),
+                out.status.code().unwrap_or(-1)
+            ),
+        ),
+        Err(e) => (
+            false,
+            format!(
+                "{{\"ok\":false,\"current\":\"{}\",\"update_available\":false,\"error\":\"{}\"}}",
+                esc(current),
+                esc(&e.to_string())
+            ),
+        ),
+    };
+
+    if let Ok(mut guard) = UPDATE_CACHE.lock() {
+        *guard = Some((Instant::now(), ok, json.clone()));
+    }
+    json
 }
 
 const KOREADER_SETTINGS_PATH: &str = "/mnt/us/koreader/settings.reader.lua";
@@ -800,5 +935,27 @@ mod tests {
                 "/dev/input/event3"
             ]
         );
+    }
+
+    #[test]
+    fn semver_comparison_handles_tags_and_dev_suffixes() {
+        assert!(super::is_newer_version("v1.9.0", "1.8.2"));
+        assert!(super::is_newer_version("1.8.3", "1.8.2-9f56eb4"));
+        assert!(!super::is_newer_version("v1.8.2", "1.8.2-9f56eb4"));
+        assert!(!super::is_newer_version("v1.8.1", "1.8.2"));
+        assert!(super::is_newer_version("v2.0", "1.8.2"));
+        assert!(!super::is_newer_version("bad", "1.8.2"));
+    }
+
+    #[test]
+    fn extract_tag_reads_github_redirect_location() {
+        let headers = "HTTP/2 302 \r\nLocation: https://github.com/zampierilucas/kindle-button-mapper-rs/releases/tag/v1.9.0\r\n";
+        let (tag, url) = super::extract_tag_from_headers(headers).expect("tag found");
+        assert_eq!(tag, "v1.9.0");
+        assert_eq!(
+            url,
+            "https://github.com/zampierilucas/kindle-button-mapper-rs/releases/tag/v1.9.0"
+        );
+        assert!(super::extract_tag_from_headers("HTTP/2 200\r\n").is_none());
     }
 }
