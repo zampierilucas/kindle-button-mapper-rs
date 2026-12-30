@@ -71,7 +71,11 @@ fn main() {
             .cloned()
             .unwrap_or_else(|| "config.ini".to_string());
         let res = report::submit_report(&cfg, "other", "", false);
-        if report::extract_json_bool(&res, "ok") == Some(true) {
+        let ok = report::parse_json_object(&res)
+            .ok()
+            .and_then(|m| m.get("ok").cloned())
+            .is_some_and(|v| matches!(v, report::JsonVal::Bool(true)));
+        if ok {
             println!("Saved report to {}", report::LOCAL_REPORT_PATH);
         } else {
             eprintln!("Failed to save report: {}", res);

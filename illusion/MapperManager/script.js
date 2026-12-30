@@ -142,8 +142,11 @@ var MapperManager = (function() {
         };
         try {
             xhr.open(method, url, true);
+            if (method === "POST") {
+                xhr.setRequestHeader("X-Kindle-App", "mappermanager");
+            }
             if (body !== null && body !== undefined) {
-                xhr.setRequestHeader("Content-Type", "text/plain");
+                xhr.setRequestHeader("Content-Type", path === "/report" ? "application/json" : "text/plain");
                 xhr.send(body);
             } else {
                 xhr.send(null);
@@ -176,12 +179,30 @@ var MapperManager = (function() {
 
     function getEl(id) { return document.getElementById(id); }
 
-    function escapeHtml(str) {
+    function sanitizeText(str) {
         if (str === null || str === undefined) return "";
-        return String(str).replace(/&/g, "&amp;")
+        str = String(str);
+        str = str.replace(/\x1b\[[0-?]*[ -\/]*[@-~]/g, "");
+        return str.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/g, "");
+    }
+
+    function escapeHtml(str) {
+        str = sanitizeText(str);
+        if (!str) return "";
+        return str.replace(/&/g, "&amp;")
             .replace(/</g, "&lt;")
             .replace(/>/g, "&gt;")
-            .replace(/"/g, "&quot;");
+            .replace(/"/g, "&quot;")
+            .replace(/'/g, "&#39;");
+    }
+
+    function setText(el, text) {
+        if (!el) return;
+        text = sanitizeText(text);
+        while (el.firstChild) {
+            el.removeChild(el.firstChild);
+        }
+        el.appendChild(document.createTextNode(text));
     }
 
     // A Bluetooth node's uniq carries the address type as a suffix
@@ -1286,43 +1307,48 @@ var MapperManager = (function() {
         qrBox.innerHTML = "";
 
         if (err || !data) {
-            titleEl.innerHTML = "Could not send report";
-            msgEl.innerHTML = escapeHtml(err || "Helper unreachable");
+            setText(titleEl, "Could not send report");
+            setText(msgEl, err || "Helper unreachable");
             if (wantedUpload) retryBtn.className = "btn";
             return;
         }
 
         if (data.ok && data.uploaded) {
             var num = data.issue_number ? ("#" + data.issue_number) : "";
-            titleEl.innerHTML = escapeHtml(data.duplicate ? ("Already reported (" + num + ")") : ("Issue " + num + " created"));
-            msgEl.innerHTML = "Thank you! Diagnostics were uploaded.";
-            if (data.url) {
-                urlEl.innerHTML = escapeHtml(data.url);
-                qrWrap.className = "report-qr-wrap";
+            setText(titleEl, data.duplicate ? ("Already reported (" + num + ")") : ("Issue " + num + " created"));
+            setText(msgEl, "Thank you! Diagnostics were uploaded.");
+            var validIssueUrl = (typeof data.url === "string" &&
+                /^https:\/\/github\.com\/zampierilucas\/kindle-button-mapper-rs\/issues\/\d+$/.test(data.url))
+                ? data.url : null;
+            if (validIssueUrl) {
+                setText(urlEl, validIssueUrl);
+                var qrRendered = false;
                 if (typeof KindleQR !== "undefined") {
                     var qrSize = (window.innerWidth && window.innerWidth <= 700) ? 180 : 280;
-                    KindleQR.render(qrBox, data.url, qrSize);
+                    qrRendered = KindleQR.render(qrBox, validIssueUrl, qrSize);
                 }
+                qrWrap.className = qrRendered ? "report-qr-wrap" : "report-qr-wrap hidden";
             }
             if (data.saved_path) {
-                savedEl.innerHTML = escapeHtml("Copy also saved to Kindle USB storage: " + data.saved_path.replace(/^\/mnt\/us\//, ""));
+                setText(savedEl, "Copy also saved to Kindle USB storage: " + data.saved_path.replace(/^\/mnt\/us\//, ""));
                 savedEl.className = "report-saved-note";
             }
             return;
         }
 
         if (data.ok && !data.uploaded) {
-            titleEl.innerHTML = "Saved to Kindle USB";
-            msgEl.innerHTML = "Plug your Kindle into a computer and attach this file to a GitHub issue:";
-            savedEl.innerHTML = escapeHtml((data.saved_path || "/mnt/us/mapper-report.txt").replace(/^\/mnt\/us\//, ""));
+            setText(titleEl, "Saved to Kindle USB");
+            setText(msgEl, "Plug your Kindle into a computer and attach this file to a GitHub issue:");
+            setText(savedEl, (data.saved_path || "/mnt/us/mapper-report.txt").replace(/^\/mnt\/us\//, ""));
             savedEl.className = "report-saved-note";
             return;
         }
 
-        titleEl.innerHTML = "Upload failed";
-        msgEl.innerHTML = escapeHtml(data.error || "Could not reach report server.");
+        setText(titleEl, "Upload failed");
+        setText(msgEl, data.error || "Could not reach report server.");
         if (data.saved_path) {
-            savedEl.innerHTML = escapeHtml(
+            setText(
+                savedEl,
                 "Saved locally to Kindle USB storage as " +
                 data.saved_path.replace(/^\/mnt\/us\//, "") +
                 ". Plug into a computer and attach it to a GitHub issue."

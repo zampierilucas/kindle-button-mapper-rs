@@ -5,51 +5,6 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
     <title>Button Mapper</title>
     <link rel="stylesheet" href="style.css" />
-    <!-- Report Problem overlay -->
-    <div id="reportOverlay" class="overlay">
-        <div class="dialog dialog-tall dialog-wide report-dialog">
-            <p>Report Problem</p>
-            <div id="reportForm">
-                <div class="report-privacy">
-                    Sends Kindle model, firmware, input devices, config, and recent logs to GitHub.
-                    Serial number is redacted; no books or account data. Always saves a copy to Kindle USB storage (<b>mapper-report.txt</b>).
-                </div>
-                <div class="section-label">What went wrong?</div>
-                <div id="reportChips" class="report-chips">
-                    <button class="chip chip-active" data-cat="mapping">Button mapping</button>
-                    <button class="chip" data-cat="no-input">No page turns</button>
-                    <button class="chip" data-cat="crash">Daemon / crash</button>
-                    <button class="chip" data-cat="other">Other</button>
-                </div>
-                <div class="section-label">Optional note</div>
-                <input id="reportSummary" class="detail-input report-input" type="text" maxlength="200" placeholder="e.g. D-pad left does not fire" />
-                <div id="reportBusy" class="report-busy hidden">Uploading report...</div>
-                <div class="report-actions">
-                    <button id="btnReportUpload" class="btn btn-primary-solid">Upload &amp; Create Issue</button>
-                    <div class="actions-row">
-                        <button id="btnReportSave" class="btn btn-half">Save to USB</button>
-                        <button id="btnReportCancel" class="btn btn-half">Cancel</button>
-                    </div>
-                </div>
-            </div>
-            <div id="reportResult" class="hidden">
-                <div id="reportResultTitle" class="report-result-title"></div>
-                <div id="reportResultMsg" class="report-result-msg"></div>
-                <div id="reportQrWrap" class="report-qr-wrap hidden">
-                    <div id="reportQr" class="report-qr"></div>
-                    <div class="report-qr-hint">Scan with your phone to add details or follow updates</div>
-                    <div id="reportUrl" class="report-url"></div>
-                </div>
-                <div id="reportSavedNote" class="report-saved-note hidden"></div>
-                <div class="report-actions">
-                    <button id="btnReportRetry" class="btn hidden">Retry Upload</button>
-                    <button id="btnReportDone" class="btn">Done</button>
-                </div>
-            </div>
-        </div>
-    </div>
-
-    <script src="qr.js"></script>
     <script>document.documentElement.style.fontSize = (window.innerWidth || 1072) / 53.6 + "px";</script>
 </head>
 <body>
@@ -319,8 +274,8 @@
             <p>Report Problem</p>
             <div id="reportForm">
                 <div class="report-privacy">
-                    Sends Kindle model, firmware, input devices, config, and recent logs to GitHub.
-                    Serial number is redacted; no books or account data. Always saves a copy to Kindle USB storage (<b>mapper-report.txt</b>).
+                    Sends Kindle model, firmware, input devices, sanitized config, and recent mapper &amp; BT/HID logs to GitHub.
+                    Serial number, MAC tails, custom commands, and credentials are redacted; no books or account data. Always saves a copy to Kindle USB storage (<b>mapper-report.txt</b>).
                 </div>
                 <div class="section-label">What went wrong?</div>
                 <div id="reportChips" class="report-chips">
