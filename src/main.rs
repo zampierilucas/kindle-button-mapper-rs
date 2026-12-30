@@ -259,7 +259,10 @@ fn device_worker(mut cfg: config::DeviceConfig, mut settings: WorkerSettings) {
                     if gamepad {
                         cfg.apply_default_layout();
                         mapper = Mapper::new(&cfg, &settings);
-                    } else if cfg.keyboard_layout.is_none() && cfg.key_repeat.is_none() {
+                    } else if cfg.keyboard_layout.is_none()
+                        && cfg.key_repeat.is_none()
+                        && cfg.pointer.is_none()
+                    {
                         info!(
                             "[{}] no mappings and not a gamepad — leaving it alone until something is mapped",
                             cfg.id

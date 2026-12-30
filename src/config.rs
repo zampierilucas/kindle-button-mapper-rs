@@ -349,7 +349,10 @@ fn parse_key_repeat(v: &str) -> Option<(u32, u32)> {
 fn parse_pointer(entries: &HashMap<String, Option<String>>) -> Option<PointerConfig> {
     let toggle = get(entries, "toggle").and_then(parse_key)?;
     let click = get(entries, "click").and_then(parse_key)?;
-    let speed = get(entries, "speed").and_then(|v| v.parse::<f64>().ok()).unwrap_or(900.0);
+    let speed = get(entries, "speed")
+        .and_then(|v| v.parse::<f64>().ok())
+        .filter(|v| v.is_finite())
+        .unwrap_or(900.0);
     (toggle != click).then_some(PointerConfig { toggle, click, speed: speed.clamp(100.0, 3000.0) })
 }
 
@@ -445,6 +448,11 @@ mod tests {
             load("kbm-pointer.ini", "toggle = 315\nclick = BTN_SOUTH\n"),
             Some(PointerConfig { toggle: Key::BTN_START, click: Key::BTN_SOUTH, speed: 900.0 })
         );
+        let speed = |name, v: &str| {
+            load(name, &format!("toggle = 315\nclick = 304\nspeed = {v}\n")).unwrap().speed
+        };
+        assert_eq!(speed("kbm-pointer-nan.ini", "nan"), 900.0);
+        assert_eq!(speed("kbm-pointer-fast.ini", "99999"), 3000.0);
         assert_eq!(load("kbm-pointer-same.ini", "toggle = 304\nclick = BTN_SOUTH\n"), None);
         assert_eq!(load("kbm-pointer-half.ini", "toggle = 315\n"), None);
     }

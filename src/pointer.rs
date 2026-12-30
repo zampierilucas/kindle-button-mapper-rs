@@ -48,9 +48,9 @@ pub struct PadPointer {
     cfg: PointerConfig,
     cursor: Option<Cursor>,
     active: bool,
-    /// Pointer mode just ended with a stick still tilted. That must not turn a
-    /// page, so the mapper gets the sticks back once they are centred.
-    settling: bool,
+    /// Axes still tilted when pointer mode ended. That must not turn a page, so
+    /// the mapper gets each one back once it is centred.
+    settling: [bool; 4],
     toggle_down: Option<Instant>,
     clicking: bool,
     sticks: [i32; 4],
@@ -70,7 +70,7 @@ impl PadPointer {
             cfg,
             cursor: None,
             active: false,
-            settling: false,
+            settling: [false; 4],
             toggle_down: None,
             clicking: false,
             sticks: [0; 4],
@@ -134,8 +134,8 @@ impl PadPointer {
         };
         self.sticks[index] = pct;
         if !self.active {
-            let claimed = self.settling;
-            self.settling = claimed && self.any_deflected();
+            let claimed = self.settling[index];
+            self.settling[index] = claimed && deflected(pct);
             return claimed;
         }
         self.last_input = Instant::now();
@@ -203,8 +203,9 @@ impl PadPointer {
             self.last_follow = now;
             if let Some(Err(e)) = self.cursor.as_mut().map(Cursor::follow) {
                 warn!("Pointer lost its cursor: {}", e);
-                self.leave();
+                // Before leave(), which would try to hide it on the dead socket.
                 self.cursor = None;
+                self.leave();
             }
         }
     }
@@ -227,7 +228,7 @@ impl PadPointer {
             }
         }
         self.active = true;
-        self.settling = false;
+        self.settling = [false; 4];
         self.scrolled = self.sticks[3].abs() > SCROLL_RELEASE;
         self.last_input = Instant::now();
         info!("Pointer mode on");
@@ -249,7 +250,7 @@ impl PadPointer {
             self.cursor = None;
         }
         self.active = false;
-        self.settling = self.any_deflected();
+        self.settling = self.sticks.map(deflected);
         info!("Pointer mode off");
     }
 
@@ -270,16 +271,16 @@ impl PadPointer {
     fn tilted(&self) -> bool {
         velocity(self.sticks[0], self.sticks[1], self.cfg.speed) != (0.0, 0.0)
     }
-
-    fn any_deflected(&self) -> bool {
-        self.sticks.iter().any(|s| f64::from(s.abs()) > DEADZONE)
-    }
 }
 
 impl Drop for PadPointer {
     fn drop(&mut self) {
         self.leave();
     }
+}
+
+fn deflected(pct: i32) -> bool {
+    f64::from(pct.abs()) > DEADZONE
 }
 
 /// Units per second for a stick position in percent. Squared, so small tilts
@@ -305,7 +306,7 @@ mod tests {
             cfg: PointerConfig { toggle: Key::BTN_START, click: Key::BTN_SOUTH, speed: 900.0 },
             cursor: None,
             active: false,
-            settling: false,
+            settling: [false; 4],
             toggle_down: None,
             clicking: false,
             sticks: [0; 4],
@@ -364,5 +365,18 @@ mod tests {
         assert!(p.handle_stick(0, 80));
         assert!(p.handle_stick(0, 0));
         assert!(!p.handle_stick(0, 100));
+    }
+
+    #[test]
+    fn an_axis_that_never_centres_does_not_hold_the_others_back() {
+        let mut p = pad();
+        p.active = true;
+        p.handle_stick(3, 25);
+        p.handle_stick(0, 100);
+        p.leave();
+        assert!(!p.handle_stick(1, 100));
+        assert!(p.handle_stick(0, 0));
+        assert!(!p.handle_stick(0, 100));
+        assert!(p.handle_stick(3, 25));
     }
 }
