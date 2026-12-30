@@ -739,3 +739,124 @@ html, body {
     border-top: 2px solid #000;
     background: #fff;
 }
+
+/* ---- Report Problem overlay ---- */
+
+.hidden { display: none; }
+
+.report-dialog {
+    text-align: left;
+    overflow-y: auto;
+}
+
+.report-dialog > p {
+    text-align: center;
+}
+
+.report-privacy {
+    font-size: 1.3rem;
+    line-height: 1.35;
+    padding: 0.6rem 0.7rem;
+    border: 2px solid #000;
+    margin-bottom: 0.6rem;
+}
+
+.report-chips {
+    overflow: hidden;
+    margin: 0.3rem 0 0.6rem 0;
+}
+
+.chip {
+    display: inline-block;
+    padding: 0.55rem 0.9rem;
+    margin: 0 0.45rem 0.45rem 0;
+    font-size: 1.35rem;
+    font-weight: bold;
+    font-family: sans-serif;
+    border: 3px solid #000;
+    background: #fff;
+    color: #000;
+    -webkit-appearance: none;
+    -webkit-border-radius: 0.3rem;
+    border-radius: 0.3rem;
+}
+
+.chip.chip-active {
+    background: #000;
+    color: #fff;
+}
+
+.report-input {
+    width: 100%;
+    float: none;
+    margin: 0.3rem 0 0.8rem 0;
+    -webkit-box-sizing: border-box;
+    box-sizing: border-box;
+}
+
+.report-busy {
+    font-size: 1.5rem;
+    font-weight: bold;
+    text-align: center;
+    padding: 0.6rem 0;
+}
+
+.report-actions {
+    margin-top: 0.6rem;
+}
+
+.btn-primary-solid {
+    background: #000;
+    color: #fff;
+}
+
+.btn-primary-solid:active {
+    background: #fff;
+    color: #000;
+}
+
+.report-result-title {
+    font-size: 2rem;
+    font-weight: bold;
+    text-align: center;
+    margin: 0.5rem 0 0.4rem 0;
+}
+
+.report-result-msg {
+    font-size: 1.45rem;
+    text-align: center;
+    margin-bottom: 0.7rem;
+    line-height: 1.35;
+}
+
+.report-qr-wrap {
+    text-align: center;
+    margin: 0.6rem 0;
+}
+
+.report-qr {
+    display: inline-block;
+    border: 3px solid #000;
+    padding: 0.3rem;
+    background: #fff;
+}
+
+.report-qr-hint {
+    font-size: 1.25rem;
+    margin-top: 0.45rem;
+}
+
+.report-url {
+    font-family: monospace;
+    font-size: 1.05rem;
+    margin-top: 0.35rem;
+    word-break: break-all;
+}
+
+.report-saved-note {
+    font-size: 1.3rem;
+    padding: 0.6rem 0.7rem;
+    border: 2px dashed #000;
+    margin: 0.6rem 0;
+    line-height: 1.35;
+}

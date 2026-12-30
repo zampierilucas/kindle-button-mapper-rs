@@ -7,6 +7,7 @@ use std::net::{TcpListener, TcpStream};
 use std::process::Command;
 use nix::sys::signal::{kill, Signal};
 use nix::unistd::Pid;
+use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -18,6 +19,12 @@ const RELEASES_LATEST_URL: &str =
     "https://github.com/zampierilucas/kindle-button-mapper-rs/releases/latest";
 const UPDATE_CACHE_OK_SECS: u64 = 3600;
 const UPDATE_CACHE_ERR_SECS: u64 = 300;
+const MAX_BODY_BYTES: usize = 65_536;
+const MAX_HEADER_COUNT: usize = 64;
+const MAX_HEADER_LINE_BYTES: usize = 4096;
+const MAX_CONCURRENT_CONNS: usize = 16;
+
+static ACTIVE_CONNS: AtomicUsize = AtomicUsize::new(0);
 
 // (kind, id, label) — kind matches the tab in the WAF action picker and
 // selects the script the binding is written against. "auto" routes at press
@@ -88,8 +95,19 @@ pub fn run(config_path: String) -> Result<(), String> {
     for stream in listener.incoming() {
         match stream {
             Ok(s) => {
+                if ACTIVE_CONNS.fetch_add(1, AtomicOrdering::SeqCst) >= MAX_CONCURRENT_CONNS {
+                    ACTIVE_CONNS.fetch_sub(1, AtomicOrdering::SeqCst);
+                    continue;
+                }
                 let cfg = config_path.clone();
                 std::thread::spawn(move || {
+                    struct ConnGuard;
+                    impl Drop for ConnGuard {
+                        fn drop(&mut self) {
+                            ACTIVE_CONNS.fetch_sub(1, AtomicOrdering::SeqCst);
+                        }
+                    }
+                    let _g = ConnGuard;
                     if let Err(e) = handle(s, &cfg) {
                         warn!("Request error: {}", e);
                     }
@@ -101,21 +119,94 @@ pub fn run(config_path: String) -> Result<(), String> {
     Ok(())
 }
 
+struct ParsedRequest {
+    method: String,
+    path: String,
+    body: String,
+    host: Option<String>,
+    origin: Option<String>,
+    content_type: Option<String>,
+    app_header: Option<String>,
+}
+
+fn is_allowed_host(host: Option<&str>) -> bool {
+    match host {
+        None => true,
+        Some(h) => {
+            let lc = h.trim().to_ascii_lowercase();
+            lc.is_empty()
+                || lc == "localhost:8322"
+                || lc == "127.0.0.1:8322"
+                || lc == "localhost"
+                || lc == "127.0.0.1"
+        }
+    }
+}
+
+fn is_allowed_origin(origin: Option<&str>) -> bool {
+    match origin {
+        None => true,
+        Some(o) => matches!(o.trim(), "null" | "file://"),
+    }
+}
+
 fn handle(mut stream: TcpStream, config_path: &str) -> Result<(), String> {
     stream
-        .set_read_timeout(Some(Duration::from_secs(30)))
+        .set_read_timeout(Some(Duration::from_secs(15)))
+        .ok();
+    stream
+        .set_write_timeout(Some(Duration::from_secs(15)))
         .ok();
 
-    let (method, path, body) = read_request(&mut stream)?;
-    info!("{} {}", method, path);
+    let req = match read_request(&mut stream) {
+        Ok(r) => r,
+        Err((status, msg)) => {
+            write_response(&mut stream, status, &json_err(&msg), None);
+            return Ok(());
+        }
+    };
+    info!("{} {}", req.method, req.path);
 
-    let (status, body_text) = route(&method, &path, &body, config_path);
-    write_response(&mut stream, status, &body_text);
+    let acao_origin = match req.origin.as_deref().map(str::trim) {
+        Some("null") => Some("null"),
+        Some("file://") => Some("file://"),
+        _ => None,
+    };
+
+    if !is_allowed_host(req.host.as_deref()) {
+        write_response(&mut stream, 403, &json_err("forbidden host"), None);
+        return Ok(());
+    }
+    if !is_allowed_origin(req.origin.as_deref()) {
+        write_response(&mut stream, 403, &json_err("forbidden origin"), None);
+        return Ok(());
+    }
+
+    let (status, body_text) = route(&req, config_path);
+    write_response(&mut stream, status, &body_text, acao_origin);
     Ok(())
 }
 
-fn route(method: &str, path: &str, body: &str, config_path: &str) -> (u16, String) {
+fn route(req: &ParsedRequest, config_path: &str) -> (u16, String) {
+    let method = req.method.as_str();
+    let path = req.path.as_str();
+    let body = req.body.as_str();
     let (route, query) = split_query(path);
+
+    if method == "OPTIONS" {
+        return (204, String::new());
+    }
+
+    if method == "POST" {
+        let app_ok = req
+            .app_header
+            .as_deref()
+            .map(str::trim)
+            == Some("mappermanager");
+        if !app_ok {
+            return (403, json_err("missing X-Kindle-App header"));
+        }
+    }
 
     match (method, route) {
         ("GET", "/") | ("GET", "/health") => (200, json_ok()),
@@ -123,6 +214,8 @@ fn route(method: &str, path: &str, body: &str, config_path: &str) -> (u16, Strin
         ("GET", "/update-check") => (200, update_check_json(&query)),
         ("GET", "/koreader/status") => (200, koreader_status_json()),
         ("GET", "/logs") => (200, logs_text()),
+        ("GET", "/diagnostics") => (200, diagnostics_json(config_path)),
+        ("POST", "/report") => handle_report(req, config_path),
         ("GET", "/config") => match fs::read_to_string(config_path) {
             Ok(s) => (200, s),
             Err(_) => (200, String::new()),
@@ -170,30 +263,67 @@ fn route(method: &str, path: &str, body: &str, config_path: &str) -> (u16, Strin
 
 // ---- request parsing ----
 
-fn read_request(stream: &mut TcpStream) -> Result<(String, String, String), String> {
-    let mut reader = BufReader::new(stream.try_clone().map_err(|e| e.to_string())?);
-    let mut line = String::new();
-    reader
-        .read_line(&mut line)
-        .map_err(|e| format!("read line: {}", e))?;
+fn read_bounded_line(reader: &mut BufReader<TcpStream>, max_bytes: usize) -> Result<String, (u16, String)> {
+    let mut buf = Vec::new();
+    let mut limited = reader.take((max_bytes + 1) as u64);
+    limited
+        .read_until(b'\n', &mut buf)
+        .map_err(|e| (400, format!("read error: {}", e)))?;
+    if buf.len() > max_bytes {
+        return Err((431, "header line too large".to_string()));
+    }
+    Ok(String::from_utf8_lossy(&buf).into_owned())
+}
+
+fn read_request(stream: &mut TcpStream) -> Result<ParsedRequest, (u16, String)> {
+    let mut reader = BufReader::new(
+        stream
+            .try_clone()
+            .map_err(|e| (500, e.to_string()))?,
+    );
+    let line = read_bounded_line(&mut reader, MAX_HEADER_LINE_BYTES)?;
 
     let parts: Vec<&str> = line.split_whitespace().collect();
     if parts.len() < 2 {
-        return Err(format!("bad request line: {:?}", line));
+        return Err((400, "bad request line".to_string()));
     }
     let method = parts[0].to_string();
     let path = parts[1].to_string();
 
     let mut content_length = 0usize;
+    let mut host = None;
+    let mut origin = None;
+    let mut content_type = None;
+    let mut app_header = None;
+    let mut header_count = 0usize;
+
     loop {
-        let mut h = String::new();
-        reader.read_line(&mut h).map_err(|e| e.to_string())?;
+        let h = read_bounded_line(&mut reader, MAX_HEADER_LINE_BYTES)?;
         if h == "\r\n" || h == "\n" || h.is_empty() {
             break;
         }
-        let lower = h.to_ascii_lowercase();
-        if let Some(rest) = lower.strip_prefix("content-length:") {
-            content_length = rest.trim().parse().unwrap_or(0);
+        header_count += 1;
+        if header_count > MAX_HEADER_COUNT {
+            return Err((431, "too many headers".to_string()));
+        }
+        if let Some((k, v)) = h.split_once(':') {
+            let key = k.trim().to_ascii_lowercase();
+            let val = v.trim().to_string();
+            match key.as_str() {
+                "content-length" => {
+                    content_length = val
+                        .parse::<usize>()
+                        .map_err(|_| (400, "invalid Content-Length".to_string()))?;
+                    if content_length > MAX_BODY_BYTES {
+                        return Err((413, "request body too large".to_string()));
+                    }
+                }
+                "host" => host = Some(val),
+                "origin" => origin = Some(val),
+                "content-type" => content_type = Some(val),
+                "x-kindle-app" => app_header = Some(val),
+                _ => {}
+            }
         }
     }
 
@@ -201,24 +331,46 @@ fn read_request(stream: &mut TcpStream) -> Result<(String, String, String), Stri
     if content_length > 0 {
         reader
             .read_exact(&mut body)
-            .map_err(|e| format!("read body: {}", e))?;
+            .map_err(|e| (400, format!("read body: {}", e)))?;
     }
     let body = String::from_utf8_lossy(&body).into_owned();
-    Ok((method, path, body))
+    Ok(ParsedRequest {
+        method,
+        path,
+        body,
+        host,
+        origin,
+        content_type,
+        app_header,
+    })
 }
 
-fn write_response(stream: &mut TcpStream, status: u16, body: &str) {
+fn write_response(stream: &mut TcpStream, status: u16, body: &str, acao_origin: Option<&str>) {
     let reason = match status {
         200 => "OK",
+        204 => "No Content",
+        400 => "Bad Request",
+        403 => "Forbidden",
         404 => "Not Found",
+        413 => "Payload Too Large",
+        415 => "Unsupported Media Type",
+        431 => "Request Header Fields Too Large",
         500 => "Internal Server Error",
         _ => "Error",
     };
+    let cors = match acao_origin {
+        Some(origin) => format!(
+            "Access-Control-Allow-Origin: {}\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type, X-Kindle-App\r\n",
+            origin
+        ),
+        None => String::new(),
+    };
     let resp = format!(
-        "HTTP/1.1 {} {}\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n{}",
+        "HTTP/1.1 {} {}\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {}\r\n{}Connection: close\r\n\r\n{}",
         status,
         reason,
         body.len(),
+        cors,
         body
     );
     let _ = stream.write_all(resp.as_bytes());
@@ -555,6 +707,51 @@ fn logs_text() -> String {
     }
 }
 
+fn diagnostics_json(config_path: &str) -> String {
+    let diag = crate::diagnostics::collect(config_path, true);
+    let meta = crate::diagnostics::system_meta();
+    format!(
+        "{{\"ok\":true,\"model\":\"{}\",\"firmware\":\"{}\",\"version\":\"{}\",\"diagnostics\":\"{}\"}}",
+        esc(&meta.model),
+        esc(&meta.firmware),
+        esc(&meta.version),
+        esc(&diag)
+    )
+}
+
+fn handle_report(req: &ParsedRequest, config_path: &str) -> (u16, String) {
+    let ct = req
+        .content_type
+        .as_deref()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if !ct.starts_with("application/json") {
+        return (415, json_err("Content-Type must be application/json"));
+    }
+    if req.body.len() > 8192 {
+        return (413, json_err("report request body too large"));
+    }
+    let map = match crate::report::parse_json_object(&req.body) {
+        Ok(m) => m,
+        Err(e) => return (400, json_err(&format!("invalid JSON: {}", e))),
+    };
+    let category = match map.get("category") {
+        Some(crate::report::JsonVal::Str(s)) => s.as_str(),
+        None => "mapping",
+        _ => return (400, json_err("invalid category field")),
+    };
+    let summary = match map.get("summary") {
+        Some(crate::report::JsonVal::Str(s)) => s.as_str(),
+        None => "",
+        _ => return (400, json_err("invalid summary field")),
+    };
+    let upload = matches!(map.get("upload"), Some(crate::report::JsonVal::Bool(true)));
+    (
+        200,
+        crate::report::submit_report(config_path, category, summary, upload),
+    )
+}
+
 fn record_gesture(query: &std::collections::HashMap<String, String>) -> (u16, String) {
     let lock = match CAPTURE_LOCK.try_lock() {
         Ok(g) => g,
@@ -751,12 +948,20 @@ fn is_tool(key: Key) -> bool {
     )
 }
 
+fn is_valid_input_event_path(path: &str) -> bool {
+    match path.strip_prefix("/dev/input/event") {
+        Some(num) => !num.is_empty() && num.bytes().all(|b| b.is_ascii_digit()),
+        None => false,
+    }
+}
+
 // Non-blocking so the deadline check actually fires when the device
 // is idle. Without this the read parks forever, holding CAPTURE_LOCK.
 fn open_nodes(paths: &str) -> Result<Vec<Device>, String> {
     use std::os::unix::io::AsRawFd;
     let nodes: Vec<Device> = paths
         .split(',')
+        .filter(|p| is_valid_input_event_path(p))
         .filter_map(|path| {
             Device::open(path)
                 .inspect_err(|e| warn!("Capture skips {path}: {e}"))
@@ -879,8 +1084,28 @@ fn esc(s: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{resolve_handler, sort_nodes, split_query};
+    use super::{
+        is_allowed_host, is_allowed_origin, is_valid_input_event_path, resolve_handler, sort_nodes,
+        split_query,
+    };
     use crate::input::InputHandler;
+
+    #[test]
+    fn enforces_host_origin_and_event_path_allowlists() {
+        assert!(is_allowed_host(Some("localhost:8322")));
+        assert!(is_allowed_host(Some("127.0.0.1:8322")));
+        assert!(!is_allowed_host(Some("evil.example:8322")));
+
+        assert!(is_allowed_origin(None));
+        assert!(is_allowed_origin(Some("null")));
+        assert!(!is_allowed_origin(Some("https://evil.example")));
+
+        assert!(is_valid_input_event_path("/dev/input/event0"));
+        assert!(is_valid_input_event_path("/dev/input/event12"));
+        assert!(!is_valid_input_event_path("/dev/input/../mem"));
+        assert!(!is_valid_input_event_path("/etc/passwd"));
+        assert!(!is_valid_input_event_path("/dev/input/event"));
+    }
 
     #[test]
     fn resolve_reads_a_section_the_way_mapper_manager_sends_it() {
