@@ -337,8 +337,7 @@ var MapperManager = (function() {
         }
     }
 
-    function onTabClick(e) {
-        var name = e.currentTarget.getAttribute("data-tab");
+    function selectTab(name) {
         var tabs = document.querySelectorAll(".tab");
         for (var i = 0; i < tabs.length; i++) {
             tabs[i].className = "tab" + (tabs[i].getAttribute("data-tab") === name ? " tab-active" : "");
@@ -350,6 +349,11 @@ var MapperManager = (function() {
         if (name === "device") { refreshDevices(); refreshStatus(); startDeviceAutoRefresh(); }
         else { stopDeviceAutoRefresh(); }
         if (name === "debug") { renderRawConfig(); }
+        if (name === "about" && !updateCheckedOk) { checkForUpdate(); }
+    }
+
+    function onTabClick(e) {
+        selectTab(e.currentTarget.getAttribute("data-tab"));
     }
 
     // ---- Bindings render ----
@@ -1093,6 +1097,41 @@ var MapperManager = (function() {
         showMessage("Device removed (unsaved)", false);
     }
 
+    var updateCheckedOk = false;
+    var updateCheckInFlight = false;
+
+    function renderUpdateNotice(data) {
+        var badge = getEl("footerUpdate");
+        var banner = getEl("aboutUpdateBanner");
+        if (data && data.ok && data.update_available && data.latest) {
+            var tag = "v" + escapeHtml(data.latest);
+            if (badge) {
+                badge.innerHTML = "Update " + tag;
+                badge.style.display = "inline-block";
+            }
+            if (banner) {
+                banner.innerHTML = "Update available: " + tag + " &mdash; scan GitHub QR below";
+                banner.style.display = "block";
+            }
+        } else {
+            if (badge) badge.style.display = "none";
+            if (banner) banner.style.display = "none";
+        }
+    }
+
+    function checkForUpdate() {
+        if (updateCheckInFlight) return;
+        updateCheckInFlight = true;
+        getJSON("/update-check", function(data, err) {
+            updateCheckInFlight = false;
+            if (err || !data) return;
+            if (data.ok) {
+                updateCheckedOk = true;
+                renderUpdateNotice(data);
+            }
+        });
+    }
+
     function refreshStatus() {
         getJSON("/status", function(data, err) {
             if (err) { getEl("daemonStatus").innerHTML = "unknown"; return; }
@@ -1103,6 +1142,8 @@ var MapperManager = (function() {
                 var v = "v" + escapeHtml(data.version);
                 if (data.build) v += " (" + escapeHtml(data.build) + ")";
                 getEl("footerVersion").innerHTML = "Button Mapper " + v;
+                var aboutVer = getEl("aboutVersion");
+                if (aboutVer) aboutVer.innerHTML = v;
             }
         });
     }
@@ -1177,6 +1218,10 @@ var MapperManager = (function() {
 
     function bindEvents() {
         bindTabs();
+        var footerUpdate = getEl("footerUpdate");
+        if (footerUpdate) {
+            footerUpdate.addEventListener("click", function() { selectTab("about"); }, false);
+        }
         getEl("btnAdd").addEventListener("click", openAddPicker, false);
         getEl("btnAddCancel").addEventListener("click", closeAddPicker, false);
         getEl("btnSave").addEventListener("click", saveAndApply, false);
@@ -1391,6 +1436,7 @@ var MapperManager = (function() {
             if (data && data.layouts) layouts = data.layouts;
         });
         refreshStatus();
+        setTimeout(checkForUpdate, 1500);
     }
 
     if (document.readyState === "complete" || document.readyState === "interactive") {
