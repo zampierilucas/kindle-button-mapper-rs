@@ -19,8 +19,6 @@ const BTN_LEFT: u16 = 0x110;
 
 const TOGGLE_HOLD: Duration = Duration::from_millis(650);
 const TICK: Duration = Duration::from_millis(40);
-/// The panel cannot show more than this, so do not ask it to.
-const CURSOR_TICK: Duration = Duration::from_millis(80);
 /// Stay on top this long after an input, for the window a click opens. Later
 /// ones, the screensaver among them, cover the arrow until the stick moves.
 const LINGER: Duration = Duration::from_secs(2);
@@ -199,7 +197,7 @@ impl PadPointer {
             }
         }
 
-        if now - self.last_follow >= CURSOR_TICK && now - self.last_input < LINGER {
+        if now - self.last_follow >= TICK && now - self.last_input < LINGER {
             self.last_follow = now;
             if let Some(Err(e)) = self.cursor.as_mut().map(Cursor::follow) {
                 warn!("Pointer lost its cursor: {}", e);
