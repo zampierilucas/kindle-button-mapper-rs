@@ -23,6 +23,8 @@ var MapperManager = (function() {
     var continuousCapture = false; // when true, re-fire capture after each action pick
     var deviceScanTimer = null; // Device tab auto-refresh interval
     var lastDevicesSig = "";    // last /devices result, to skip redundant renders
+    var reportCategory = "mapping";
+    var reportBusy = false;
 
     var DEVICE_KINDS = ["buttons", "longpress", "dpad", "dpad_longpress", "triggers", "triggers_longpress",
                         "stick_left", "stick_right", "gestures"];
@@ -1214,6 +1216,122 @@ var MapperManager = (function() {
 
     function closeLogs() { hideOverlay("logsOverlay"); }
 
+    // ---- Report Problem ----
+
+    function setReportCategory(cat) {
+        reportCategory = cat || "mapping";
+        var wrap = getEl("reportChips");
+        if (!wrap) return;
+        var btns = wrap.getElementsByTagName("button");
+        for (var i = 0; i < btns.length; i++) {
+            var c = btns[i].getAttribute("data-cat");
+            btns[i].className = (c === reportCategory) ? "chip chip-active" : "chip";
+        }
+    }
+
+    function openReportOverlay(category, prefill) {
+        setReportCategory(category || "mapping");
+        getEl("reportSummary").value = prefill || "";
+        getEl("reportBusy").className = "report-busy hidden";
+        getEl("btnReportUpload").disabled = false;
+        getEl("btnReportSave").disabled = false;
+        getEl("reportForm").className = "";
+        getEl("reportResult").className = "hidden";
+        showOverlay("reportOverlay");
+    }
+
+    function closeReportOverlay() {
+        hideOverlay("reportOverlay");
+    }
+
+    function submitReport(upload) {
+        if (reportBusy) return;
+        reportBusy = true;
+        var busyEl = getEl("reportBusy");
+        busyEl.innerHTML = escapeHtml(upload ? "Uploading diagnostics..." : "Saving to Kindle USB storage...");
+        busyEl.className = "report-busy";
+        getEl("btnReportUpload").disabled = true;
+        getEl("btnReportSave").disabled = true;
+
+        var summary = (getEl("reportSummary").value || "").replace(/^\s+|\s+$/g, "");
+        var payload = JSON.stringify({
+            category: reportCategory,
+            summary: summary,
+            upload: !!upload
+        });
+        postJSON("/report", payload, function(data, err) {
+            reportBusy = false;
+            busyEl.className = "report-busy hidden";
+            getEl("btnReportUpload").disabled = false;
+            getEl("btnReportSave").disabled = false;
+            renderReportResult(upload, data, err);
+        });
+    }
+
+    function renderReportResult(wantedUpload, data, err) {
+        getEl("reportForm").className = "hidden";
+        getEl("reportResult").className = "";
+
+        var titleEl = getEl("reportResultTitle");
+        var msgEl = getEl("reportResultMsg");
+        var qrWrap = getEl("reportQrWrap");
+        var qrBox = getEl("reportQr");
+        var urlEl = getEl("reportUrl");
+        var savedEl = getEl("reportSavedNote");
+        var retryBtn = getEl("btnReportRetry");
+
+        qrWrap.className = "report-qr-wrap hidden";
+        savedEl.className = "report-saved-note hidden";
+        retryBtn.className = "btn hidden";
+        qrBox.innerHTML = "";
+
+        if (err || !data) {
+            titleEl.innerHTML = "Could not send report";
+            msgEl.innerHTML = escapeHtml(err || "Helper unreachable");
+            if (wantedUpload) retryBtn.className = "btn";
+            return;
+        }
+
+        if (data.ok && data.uploaded) {
+            var num = data.issue_number ? ("#" + data.issue_number) : "";
+            titleEl.innerHTML = escapeHtml(data.duplicate ? ("Already reported (" + num + ")") : ("Issue " + num + " created"));
+            msgEl.innerHTML = "Thank you! Diagnostics were uploaded.";
+            if (data.url) {
+                urlEl.innerHTML = escapeHtml(data.url);
+                qrWrap.className = "report-qr-wrap";
+                if (typeof KindleQR !== "undefined") {
+                    var qrSize = (window.innerWidth && window.innerWidth <= 700) ? 180 : 280;
+                    KindleQR.render(qrBox, data.url, qrSize);
+                }
+            }
+            if (data.saved_path) {
+                savedEl.innerHTML = escapeHtml("Copy also saved to Kindle USB storage: " + data.saved_path.replace(/^\/mnt\/us\//, ""));
+                savedEl.className = "report-saved-note";
+            }
+            return;
+        }
+
+        if (data.ok && !data.uploaded) {
+            titleEl.innerHTML = "Saved to Kindle USB";
+            msgEl.innerHTML = "Plug your Kindle into a computer and attach this file to a GitHub issue:";
+            savedEl.innerHTML = escapeHtml((data.saved_path || "/mnt/us/mapper-report.txt").replace(/^\/mnt\/us\//, ""));
+            savedEl.className = "report-saved-note";
+            return;
+        }
+
+        titleEl.innerHTML = "Upload failed";
+        msgEl.innerHTML = escapeHtml(data.error || "Could not reach report server.");
+        if (data.saved_path) {
+            savedEl.innerHTML = escapeHtml(
+                "Saved locally to Kindle USB storage as " +
+                data.saved_path.replace(/^\/mnt\/us\//, "") +
+                ". Plug into a computer and attach it to a GitHub issue."
+            );
+            savedEl.className = "report-saved-note";
+        }
+        retryBtn.className = "btn";
+    }
+
     // ---- Init ----
 
     function bindEvents() {
@@ -1232,6 +1350,18 @@ var MapperManager = (function() {
         getEl("btnDaemonStart").addEventListener("click", startDaemon, false);
         getEl("btnLiveCapture").addEventListener("click", liveCapture, false);
         getEl("btnLogs").addEventListener("click", openLogs, false);
+        getEl("btnReport").addEventListener("click", function() { openReportOverlay("mapping", ""); }, false);
+        getEl("btnReportUpload").addEventListener("click", function() { submitReport(true); }, false);
+        getEl("btnReportSave").addEventListener("click", function() { submitReport(false); }, false);
+        getEl("btnReportCancel").addEventListener("click", closeReportOverlay, false);
+        getEl("btnReportDone").addEventListener("click", closeReportOverlay, false);
+        getEl("btnReportRetry").addEventListener("click", function() { submitReport(true); }, false);
+        getEl("reportChips").addEventListener("click", function(e) {
+            var t = e.target;
+            if (t && t.getAttribute && t.getAttribute("data-cat")) {
+                setReportCategory(t.getAttribute("data-cat"));
+            }
+        }, false);
         getEl("btnLogsRefresh").addEventListener("click", openLogs, false);
         getEl("btnLogsClose").addEventListener("click", closeLogs, false);
         getEl("btnSaveRaw").addEventListener("click", saveRawConfig, false);

@@ -60,7 +60,8 @@ jobs:
           cp im/*.so output/im/
           cp illusion/MapperManager.sh illusion/install-waf-app.sh output/illusion/
           cp illusion/MapperManager/config.xml illusion/MapperManager/index.html \
-             illusion/MapperManager/style.css illusion/MapperManager/script.js \
+             illusion/MapperManager/style.css illusion/MapperManager/qr.js \
+             illusion/MapperManager/script.js \
              output/illusion/MapperManager/
           chmod +x output/kindle-button-mapper \
                    output/install.sh output/uninstall.sh \
@@ -99,6 +100,7 @@ jobs:
             illusion/MapperManager/config.xml \
             illusion/MapperManager/index.html \
             illusion/MapperManager/style.css \
+            illusion/MapperManager/qr.js \
             illusion/MapperManager/script.js; do
             if ! tar -tzf kindle-button-mapper-armv7.tar.gz "./$f" >/dev/null 2>&1; then
               echo "MISSING: $f"

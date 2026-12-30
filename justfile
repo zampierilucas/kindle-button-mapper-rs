@@ -108,7 +108,7 @@ deploy-waf:
     -ssh kindle "lipc-set-prop com.lab126.appmgrd start app://com.lab126.booklet.home" 2>/dev/null
     -ssh kindle "kill \$(cat /tmp/kindle-button-mapper-waf.pid 2>/dev/null) 2>/dev/null"
     ssh kindle "/usr/sbin/mntroot rw && mkdir -p /mnt/us/kindle-button-mapper/illusion/MapperManager"
-    scp illusion/MapperManager/config.xml illusion/MapperManager/index.html illusion/MapperManager/style.css illusion/MapperManager/script.js kindle:/mnt/us/kindle-button-mapper/illusion/MapperManager/
+    scp illusion/MapperManager/config.xml illusion/MapperManager/index.html illusion/MapperManager/style.css illusion/MapperManager/qr.js illusion/MapperManager/script.js kindle:/mnt/us/kindle-button-mapper/illusion/MapperManager/
     scp illusion/MapperManager.sh illusion/install-waf-app.sh kindle:/mnt/us/kindle-button-mapper/illusion/
     ssh kindle "chmod +x /mnt/us/kindle-button-mapper/illusion/*.sh"
     -ssh kindle "rm -rf /var/local/mesquite/com.lzampier.mappermanager" 2>/dev/null

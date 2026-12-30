@@ -123,6 +123,9 @@ fn route(method: &str, path: &str, body: &str, config_path: &str) -> (u16, Strin
         ("GET", "/update-check") => (200, update_check_json(&query)),
         ("GET", "/koreader/status") => (200, koreader_status_json()),
         ("GET", "/logs") => (200, logs_text()),
+        ("GET", "/diagnostics") => (200, diagnostics_json(config_path)),
+        ("POST", "/report") => handle_report(body, config_path),
+        ("OPTIONS", _) => (200, String::new()),
         ("GET", "/config") => match fs::read_to_string(config_path) {
             Ok(s) => (200, s),
             Err(_) => (200, String::new()),
@@ -553,6 +556,29 @@ fn logs_text() -> String {
         }
         Err(e) => format!("cannot read {}: {}", LOG_PATH, e),
     }
+}
+
+fn diagnostics_json(config_path: &str) -> String {
+    let diag = crate::diagnostics::collect(config_path, true);
+    let meta = crate::diagnostics::system_meta();
+    format!(
+        "{{\"ok\":true,\"model\":\"{}\",\"firmware\":\"{}\",\"version\":\"{}\",\"diagnostics\":\"{}\"}}",
+        esc(&meta.model),
+        esc(&meta.firmware),
+        esc(&meta.version),
+        esc(&diag)
+    )
+}
+
+fn handle_report(body: &str, config_path: &str) -> (u16, String) {
+    let category = crate::report::extract_json_string(body, "category")
+        .unwrap_or_else(|| "mapping".to_string());
+    let summary = crate::report::extract_json_string(body, "summary").unwrap_or_default();
+    let upload = crate::report::extract_json_bool(body, "upload").unwrap_or(true);
+    (
+        200,
+        crate::report::submit_report(config_path, &category, &summary, upload),
+    )
 }
 
 fn record_gesture(query: &std::collections::HashMap<String, String>) -> (u16, String) {

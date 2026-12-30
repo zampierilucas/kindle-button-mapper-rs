@@ -1,5 +1,6 @@
 mod action;
 mod config;
+mod diagnostics;
 mod input;
 mod kolayout;
 mod keysym;
@@ -8,6 +9,7 @@ mod layout;
 mod mapper;
 mod pause;
 mod reload;
+mod report;
 mod vkeyboard;
 mod xkey;
 mod gesture;
@@ -46,6 +48,35 @@ fn main() {
             env!("CARGO_PKG_VERSION"),
             env!("BUILD_SHA")
         );
+        return;
+    }
+
+    if args.iter().any(|a| a == "--diagnostics") {
+        let cfg = args
+            .iter()
+            .skip(1)
+            .find(|a| !a.starts_with("--"))
+            .cloned()
+            .unwrap_or_else(|| "config.ini".to_string());
+        let unredacted = args.iter().any(|a| a == "--unredacted");
+        print!("{}", diagnostics::collect(&cfg, !unredacted));
+        return;
+    }
+
+    if args.iter().any(|a| a == "--save-report") {
+        let cfg = args
+            .iter()
+            .skip(1)
+            .find(|a| !a.starts_with("--"))
+            .cloned()
+            .unwrap_or_else(|| "config.ini".to_string());
+        let res = report::submit_report(&cfg, "other", "", false);
+        if report::extract_json_bool(&res, "ok") == Some(true) {
+            println!("Saved report to {}", report::LOCAL_REPORT_PATH);
+        } else {
+            eprintln!("Failed to save report: {}", res);
+            process::exit(1);
+        }
         return;
     }
 
