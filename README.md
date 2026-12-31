@@ -166,7 +166,9 @@ pointer acceleration, which about doubles it. A short press of `toggle` still
 runs its own mapping, on release, but a `longpress` mapping on it never fires.
 The section needs both keys, and they have to differ. The right stick is read
 from `ABS_RX`/`ABS_RY`, so a pad that reports it as `ABS_Z`/`ABS_RZ` cannot
-scroll. KOReader reads input itself and does not follow the pointer.
+scroll. KOReader reads input itself and stops the window manager, which a click
+would wait on, so pointer mode ends when KOReader opens and stays off until it
+is closed.
 
 Set `key_repeat` to `delay_ms,rate_per_second` (e.g. `250,20`) to make a held
 key repeat. The firmware starts X with `-ardelay 0 -arinterval 0`, so nothing

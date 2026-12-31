@@ -8,6 +8,7 @@
 use crate::config::PointerConfig;
 use crate::cursor::Cursor;
 use crate::vkeyboard;
+use crate::wm::WindowManager;
 use evdev::Key;
 use log::{info, warn};
 use std::time::{Duration, Instant};
@@ -23,6 +24,8 @@ const TICK: Duration = Duration::from_millis(40);
 /// ones, the screensaver among them, cover the arrow until the stick moves.
 const LINGER: Duration = Duration::from_secs(2);
 const IDLE_POLL_MS: u16 = 250;
+/// How often to look whether KOReader has come up in pointer mode.
+const WM_CHECK: Duration = Duration::from_millis(250);
 
 /// Percent of stick travel.
 const DEADZONE: f64 = 20.0;
@@ -57,6 +60,8 @@ pub struct PadPointer {
     last_tick: Instant,
     last_follow: Instant,
     last_input: Instant,
+    wm: WindowManager,
+    last_wm_check: Instant,
 }
 
 impl PadPointer {
@@ -77,6 +82,8 @@ impl PadPointer {
             last_tick: now,
             last_follow: now,
             last_input: now,
+            wm: WindowManager::default(),
+            last_wm_check: now,
         }
     }
 
@@ -107,6 +114,8 @@ impl PadPointer {
             return Claim::Mapper;
         }
         match value {
+            // The last check may be a poll ago, and one click is enough.
+            1 if self.leave_if_wm_stopped() => return Claim::Mapper,
             1 => {
                 self.clicking = true;
                 self.click(1);
@@ -141,6 +150,9 @@ impl PadPointer {
             if self.scrolled {
                 self.scrolled = pct.abs() > SCROLL_RELEASE;
             } else if pct.abs() >= SCROLL_ENGAGE {
+                if self.leave_if_wm_stopped() {
+                    return true;
+                }
                 self.scrolled = true;
                 // Stick down is positive, wheel down is negative.
                 vkeyboard::pointer_motion(REL_WHEEL, -pct.signum());
@@ -180,6 +192,12 @@ impl PadPointer {
         if !self.active {
             return;
         }
+        if now - self.last_wm_check >= WM_CHECK {
+            self.last_wm_check = now;
+            if self.leave_if_wm_stopped() {
+                return;
+            }
+        }
 
         let elapsed = now - self.last_tick;
         if elapsed >= TICK {
@@ -208,7 +226,23 @@ impl PadPointer {
         }
     }
 
+    /// KOReader stops the window manager, and a click then freezes the pointer.
+    /// The arrow also has to be gone before KOReader exits, or it comes back
+    /// without its black part.
+    fn leave_if_wm_stopped(&mut self) -> bool {
+        let stopped = self.wm.stopped();
+        if stopped {
+            info!("The window manager is stopped, KOReader is probably open");
+            self.leave();
+        }
+        stopped
+    }
+
     fn enter(&mut self) {
+        if self.wm.stopped() {
+            info!("The window manager is stopped, pointer mode stays off");
+            return;
+        }
         if !vkeyboard::pointer_ready() {
             warn!("No uinput pointer, pointer mode stays off");
             return;
@@ -313,6 +347,8 @@ mod tests {
             last_tick: now,
             last_follow: now,
             last_input: now,
+            wm: WindowManager::default(),
+            last_wm_check: now,
         }
     }
 

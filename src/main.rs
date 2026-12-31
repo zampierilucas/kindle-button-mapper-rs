@@ -16,6 +16,7 @@ mod vkeyboard;
 mod xkey;
 mod gesture;
 mod waf_helper;
+mod wm;
 
 use config::Config;
 use std::collections::HashMap;
