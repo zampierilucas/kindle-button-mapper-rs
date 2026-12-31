@@ -105,6 +105,10 @@ impl Mapper {
         for code in self.held_keys.drain().map(|(_, c)| c).chain(self.held_dpad.drain().map(|(_, c)| c)) {
             vkeyboard::forward(code, 0);
         }
+        self.press_start.clear();
+        self.long_press_fired.clear();
+        self.fired_on_press.clear();
+        self.last_repeat.clear();
     }
 
     /// Whether this key belongs to the mapper. Anything else is the device's
@@ -244,6 +248,18 @@ impl Mapper {
                     }
                 }
             }
+        }
+    }
+
+    pub fn tick(&mut self) {
+        let pending: Vec<Key> = self
+            .press_start
+            .keys()
+            .filter(|k| self.long_press_mappings.contains_key(k))
+            .copied()
+            .collect();
+        for key in pending {
+            self.handle_held(key);
         }
     }
 
@@ -660,6 +676,34 @@ mod tests {
         std::thread::sleep(Duration::from_millis(5));
         m.handle_held(Key::new(30)); // still held: nothing more may fire
         assert_eq!(m.last_repeat.get(&Key::new(30)).copied(), fired_at);
+    }
+
+    #[test]
+    fn a_long_press_fires_without_key_repeat() {
+        let mut cfg = DeviceConfig::for_test("dev");
+        cfg.mappings.insert(Key::new(115), "/bin/true".into());
+        cfg.long_press_mappings.insert(Key::new(115), "/bin/true".into());
+        let mut s = test_settings();
+        s.long_press_ms = 0;
+        let mut m = Mapper::new(&cfg, &s);
+
+        m.handle_press(Key::new(115));
+        m.tick();
+        assert_eq!(m.long_press_fired.get(&Key::new(115)).copied(), Some(true));
+    }
+
+    #[test]
+    fn a_press_whose_release_never_arrives_does_not_long_press_later() {
+        let mut cfg = DeviceConfig::for_test("dev");
+        cfg.long_press_mappings.insert(Key::new(115), "/bin/true".into());
+        let mut s = test_settings();
+        s.long_press_ms = 0;
+        let mut m = Mapper::new(&cfg, &s);
+
+        m.handle_press(Key::new(115));
+        m.release_held();
+        m.tick();
+        assert!(m.long_press_fired.is_empty());
     }
 
     #[test]
