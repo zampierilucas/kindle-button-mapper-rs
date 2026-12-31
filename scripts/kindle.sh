@@ -7,6 +7,8 @@
 #   prev_page         - Turn to previous page
 #   next_page_tap     - Turn to next page by tapping the screen
 #   prev_page_tap     - Turn to previous page by tapping the screen
+#   scroll_down       - Scroll down by dragging the screen up
+#   scroll_up         - Scroll up by dragging the screen down
 #   home              - Go to the home screen
 #   back              - Back / close the current view
 #   toolbar           - Toggle the reader toolbar
@@ -66,6 +68,12 @@ case "$1" in
         ;;
     prev_page_tap)
         tap_page prev_page_tap 12
+        ;;
+    scroll_down)
+        "$DIR/tap.sh" 50 70 50 30 || warn "scroll_down: cannot drag the screen"
+        ;;
+    scroll_up)
+        "$DIR/tap.sh" 50 30 50 70 || warn "scroll_up: cannot drag the screen"
         ;;
     home)
         send_key KEY_HOME
@@ -130,7 +138,7 @@ case "$1" in
     *)
         echo "Usage: $0 <command> [args...]"
         echo "Commands: next_page, prev_page, next_page_tap, prev_page_tap,"
-        echo "          home, back, toolbar, toggle_status_bar,"
+        echo "          scroll_down, scroll_up, home, back, toolbar, toggle_status_bar,"
         echo "          brightness <n>, brightness_toggle, dark_mode_toggle, suspend"
         exit 1
         ;;

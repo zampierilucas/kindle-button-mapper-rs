@@ -49,6 +49,8 @@ const ACTIONS: &[(&str, &str, &str)] = &[
     ("kindle", "home", "Home screen"),
     ("kindle", "back", "Back"),
     ("kindle", "toolbar", "Toggle toolbar"),
+    ("kindle", "scroll_down", "Scroll down"),
+    ("kindle", "scroll_up", "Scroll up"),
     ("kindle", "toggle_status_bar", "Toggle status bar"),
     ("kindle", "brightness 1", "Brightness +1"),
     ("kindle", "brightness -1", "Brightness -1"),
