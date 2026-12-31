@@ -1,5 +1,6 @@
 mod action;
 mod config;
+mod cursor;
 mod diagnostics;
 mod input;
 mod kolayout;
@@ -8,12 +9,14 @@ mod koreader;
 mod layout;
 mod mapper;
 mod pause;
+mod pointer;
 mod reload;
 mod report;
 mod vkeyboard;
 mod xkey;
 mod gesture;
 mod waf_helper;
+mod wm;
 
 use config::Config;
 use std::collections::HashMap;
@@ -23,6 +26,7 @@ use layout::LayoutOverride;
 use log::{error, info, warn};
 use mapper::Mapper;
 use nix::poll::{poll, PollFd, PollFlags};
+use pointer::{Claim, PadPointer};
 use nix::sys::signal::{signal, SigHandler, Signal};
 use std::env;
 use std::os::fd::BorrowedFd;
@@ -258,7 +262,10 @@ fn device_worker(mut cfg: config::DeviceConfig, mut settings: WorkerSettings) {
                     if gamepad {
                         cfg.apply_default_layout();
                         mapper = Mapper::new(&cfg, &settings);
-                    } else if cfg.keyboard_layout.is_none() && cfg.key_repeat.is_none() {
+                    } else if cfg.keyboard_layout.is_none()
+                        && cfg.key_repeat.is_none()
+                        && cfg.pointer.is_none()
+                    {
                         info!(
                             "[{}] no mappings and not a gamepad — leaving it alone until something is mapped",
                             cfg.id
@@ -360,6 +367,7 @@ fn run_event_loop(
     let mut want_grab = reload::device_config(&cfg.id).is_some_and(|c| effective_grab(&c, gamepad));
     let mut regrabbed = false;
     let mut keyboard = wants_keyboard(cfg, device).then(vkeyboard::hold);
+    let mut pointer = cfg.pointer.clone().map(PadPointer::new);
 
     let mut last_poke: Option<Instant> = if settings.keep_awake {
         execute_script(KEEP_AWAKE_RELEASE);
@@ -409,6 +417,9 @@ fn run_event_loop(
                     if want != keyboard.is_some() {
                         keyboard = want.then(vkeyboard::hold);
                     }
+                    if pointer.as_ref().map(PadPointer::config) != cfg.pointer.as_ref() {
+                        pointer = cfg.pointer.clone().map(PadPointer::new);
+                    }
                 }
                 None => {
                     info!("[{}] gone from the config, releasing the device", cfg.id);
@@ -437,11 +448,18 @@ fn run_event_loop(
             continue;
         }
 
+        if let Some(p) = pointer.as_mut() {
+            if paused {
+                p.leave();
+            }
+            p.tick();
+        }
+
         let mut fds = [PollFd::new(
             unsafe { BorrowedFd::borrow_raw(device.as_raw_fd()) },
             PollFlags::POLLIN,
         )];
-        let ready = match poll(&mut fds, 250u16) {
+        let ready = match poll(&mut fds, pointer.as_ref().map_or(250, PadPointer::poll_ms)) {
             Ok(n) => n > 0,
             Err(nix::errno::Errno::EINTR) => false,
             Err(e) => return Exit::Disconnected(format!("poll error: {}", e)),
@@ -487,6 +505,11 @@ fn run_event_loop(
                 }
                 InputEventKind::Key(key) => {
                     activity = true;
+                    match pointer.as_mut().map_or(Claim::Mapper, |p| p.handle_key(key, event.value())) {
+                        Claim::Mapper => {}
+                        Claim::Pointer => continue,
+                        Claim::Tap => mapper.handle_press(key),
+                    }
                     match event.value() {
                         1 => mapper.handle_press(key),  // Press
                         2 => mapper.handle_held(key),   // Held/repeat
@@ -500,7 +523,8 @@ fn run_event_loop(
                         // D-pad: Hat0X (16) and Hat0Y (17)
                         16 | 17 => {
                             activity = true;
-                            mapper.handle_dpad(code, event.value());
+                            let claimed = pointer.as_mut().is_some_and(|p| p.handle_dpad(code, event.value()));
+                            mapper.handle_dpad(code, if claimed { 0 } else { event.value() });
                         }
                         // Triggers: Gas (9) = RT, Brake (10) = LT
                         9 | 10 => {
@@ -513,7 +537,9 @@ fn run_event_loop(
                         }
                         0 | 1 | 3 | 4 => {
                             activity = true;
-                            mapper.handle_stick(code, stick_percent(&ranges, code, event.value()));
+                            let pct = stick_percent(&ranges, code, event.value());
+                            let claimed = pointer.as_mut().is_some_and(|p| p.handle_stick(code, pct));
+                            mapper.handle_stick(code, if claimed { 0 } else { pct });
                         }
                         53 | 54 => {
                             activity = true;

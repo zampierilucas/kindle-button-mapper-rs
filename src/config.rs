@@ -1,6 +1,6 @@
 use configparser::ini::Ini;
 use evdev::Key;
-use log::info;
+use log::{info, warn};
 use std::collections::HashMap;
 use std::path::Path;
 use std::str::FromStr;
@@ -19,6 +19,16 @@ pub enum DpadDirection {
 pub enum Trigger {
     LT, // Left Trigger (Brake, code 10)
     RT, // Right Trigger (Gas, code 9)
+}
+
+/// Gamepad pointer mode, from `[device.NAME.pointer]`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PointerConfig {
+    /// Held to switch between the mappings and the pointer.
+    pub toggle: Key,
+    pub click: Key,
+    /// Per second at full tilt, before X accelerates it.
+    pub speed: f64,
 }
 
 #[derive(Debug, Clone)]
@@ -47,6 +57,7 @@ pub struct DeviceConfig {
     pub stick_left_mappings: HashMap<DpadDirection, String>,
     pub stick_right_mappings: HashMap<DpadDirection, String>,
     pub gesture_mappings: HashMap<String, String>,
+    pub pointer: Option<PointerConfig>,
 }
 
 const KEY_SH: &str = "/mnt/us/kindle-button-mapper/scripts/key.sh";
@@ -83,6 +94,7 @@ impl DeviceConfig {
         !self.stick_left_mappings.is_empty()
             || !self.stick_right_mappings.is_empty()
             || !self.gesture_mappings.is_empty()
+            || self.pointer.is_some()
     }
 
     pub fn is_unmapped(&self) -> bool {
@@ -127,6 +139,7 @@ impl DeviceConfig {
             stick_left_mappings: HashMap::new(),
             stick_right_mappings: HashMap::new(),
             gesture_mappings: HashMap::new(),
+            pointer: None,
         }
     }
 }
@@ -289,6 +302,12 @@ impl Config {
                 }
                 Some("stick_left") => fill_dpad_map(entries, &mut dev.stick_left_mappings),
                 Some("stick_right") => fill_dpad_map(entries, &mut dev.stick_right_mappings),
+                Some("pointer") => {
+                    dev.pointer = parse_pointer(entries);
+                    if dev.pointer.is_none() {
+                        warn!("[{}] pointer needs two different keys, toggle and click", id);
+                    }
+                }
                 Some("gestures") => {
                     for (k, v) in entries {
                         if let Some(v) = v {
@@ -325,6 +344,16 @@ fn parse_key_repeat(v: &str) -> Option<(u32, u32)> {
     let delay: u32 = delay.trim().parse().ok()?;
     let rate: u32 = rate.trim().parse().ok()?;
     (delay > 0 && rate > 0).then_some((delay, rate))
+}
+
+fn parse_pointer(entries: &HashMap<String, Option<String>>) -> Option<PointerConfig> {
+    let toggle = get(entries, "toggle").and_then(parse_key)?;
+    let click = get(entries, "click").and_then(parse_key)?;
+    let speed = get(entries, "speed")
+        .and_then(|v| v.parse::<f64>().ok())
+        .filter(|v| v.is_finite())
+        .unwrap_or(900.0);
+    (toggle != click).then_some(PointerConfig { toggle, click, speed: speed.clamp(100.0, 3000.0) })
 }
 
 fn fill_key_map(
@@ -405,6 +434,27 @@ mod tests {
         let mut f = std::fs::File::create(&path).expect("write test config");
         f.write_all(body.as_bytes()).expect("write test config");
         Config::load(&path).expect("load test config")
+    }
+
+    #[test]
+    fn a_pointer_needs_two_different_keys() {
+        let load = |name, body: &str| {
+            load_str(name, &format!("[device.pad]\nname = Pad\n[device.pad.pointer]\n{body}"))
+                .devices
+                .remove(0)
+                .pointer
+        };
+        assert_eq!(
+            load("kbm-pointer.ini", "toggle = 315\nclick = BTN_SOUTH\n"),
+            Some(PointerConfig { toggle: Key::BTN_START, click: Key::BTN_SOUTH, speed: 900.0 })
+        );
+        let speed = |name, v: &str| {
+            load(name, &format!("toggle = 315\nclick = 304\nspeed = {v}\n")).unwrap().speed
+        };
+        assert_eq!(speed("kbm-pointer-nan.ini", "nan"), 900.0);
+        assert_eq!(speed("kbm-pointer-fast.ini", "99999"), 3000.0);
+        assert_eq!(load("kbm-pointer-same.ini", "toggle = 304\nclick = BTN_SOUTH\n"), None);
+        assert_eq!(load("kbm-pointer-half.ini", "toggle = 315\n"), None);
     }
 
     #[test]
