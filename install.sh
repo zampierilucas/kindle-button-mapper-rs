@@ -69,7 +69,7 @@ chmod +x "$INSTALL_DIR/kindle-button-mapper" \
          "$INSTALL_DIR/scripts/"*.sh \
          "$INSTALL_DIR/illusion/"*.sh
 
-rm -f "$INSTALL_DIR/boot_attempts"
+rm -f "$INSTALL_DIR/boot_attempts" "$INSTALL_DIR/boot_count"
 
 /usr/sbin/mntroot rw
 

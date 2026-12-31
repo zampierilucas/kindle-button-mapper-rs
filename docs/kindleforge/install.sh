@@ -29,6 +29,8 @@ chmod +x "$INSTALL_DIR/kindle-button-mapper"
 chmod +x "$INSTALL_DIR/scripts/"*.sh 2>/dev/null || true
 chmod +x "$INSTALL_DIR/illusion/"*.sh 2>/dev/null || true
 
+rm -f "$INSTALL_DIR/boot_attempts" "$INSTALL_DIR/boot_count"
+
 /usr/sbin/mntroot rw
 
 cp "$INSTALL_DIR/assets/kindle-button-mapper.upstart" /etc/upstart/kindle-button-mapper.conf
