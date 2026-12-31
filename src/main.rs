@@ -439,11 +439,18 @@ fn run_event_loop(
             unsafe { BorrowedFd::borrow_raw(device.as_raw_fd()) },
             PollFlags::POLLIN,
         )];
-        match poll(&mut fds, 250u16) {
-            Ok(0) => continue,
-            Ok(_) => {}
-            Err(nix::errno::Errno::EINTR) => continue,
+        let ready = match poll(&mut fds, 250u16) {
+            Ok(n) => n > 0,
+            Err(nix::errno::Errno::EINTR) => false,
             Err(e) => return Exit::Disconnected(format!("poll error: {}", e)),
+        };
+        if paused {
+            mapper.release_held();
+        } else {
+            mapper.tick();
+        }
+        if !ready {
+            continue;
         }
 
         let events = match device.fetch_events() {
