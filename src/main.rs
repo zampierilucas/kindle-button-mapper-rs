@@ -396,7 +396,9 @@ fn run_event_loop(
             Err(nix::errno::Errno::EINTR) => false,
             Err(e) => return Exit::Disconnected(format!("poll error: {}", e)),
         };
-        if !paused {
+        if paused {
+            mapper.release_held();
+        } else {
             mapper.tick();
         }
         if !ready {
