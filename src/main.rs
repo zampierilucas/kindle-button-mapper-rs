@@ -115,6 +115,8 @@ fn main() {
     thread::spawn(|| {
         thread::sleep(Duration::from_secs(120));
         let _ = std::fs::remove_file("/mnt/us/kindle-button-mapper/boot_attempts");
+        thread::sleep(Duration::from_secs(180));
+        let _ = std::fs::remove_file("/mnt/us/kindle-button-mapper/boot_count");
     });
 
     info!(
@@ -627,3 +629,64 @@ fn execute_script(script: &str) {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::path::{Path, PathBuf};
+    use std::process::Command;
+
+    fn base(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("kbm-boot-{}-{}", name, std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn start(base: &Path, boot: &str, cleared: &[&str]) -> bool {
+        let conf = include_str!("../assets/kindle-button-mapper.upstart");
+        let body = conf.split("pre-start script\n").nth(1).unwrap();
+        let body = body.split("\nend script").next().unwrap();
+        let dir = base.to_str().unwrap();
+        let script = body
+            .replace("/mnt/us/kindle-button-mapper", dir)
+            .replace("/proc/sys/kernel/random/boot_id", &format!("{}/id", dir));
+        fs::write(base.join("id"), boot).unwrap();
+        let out = Command::new("sh")
+            .args(["-e", "-c", &format!("stop() {{ echo STOPPED; }}\n{}", script)])
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        for name in cleared {
+            let _ = fs::remove_file(base.join(name));
+        }
+        !String::from_utf8_lossy(&out.stdout).contains("STOPPED")
+    }
+
+    #[test]
+    fn slow_boot_loop_is_stopped() {
+        let dir = base("slow");
+        let runs: Vec<bool> = ["a", "b", "c", "c", "d", "e"]
+            .iter()
+            .map(|id| start(&dir, id, &["boot_attempts"]))
+            .collect();
+        assert_eq!(runs, [true, true, true, true, false, false]);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn crash_loop_in_one_boot_is_stopped() {
+        let dir = base("crash");
+        let runs: Vec<bool> = (0..4).map(|_| start(&dir, "a", &[])).collect();
+        assert_eq!(runs, [true, true, true, false]);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn stable_boots_keep_autostart() {
+        let dir = base("stable");
+        for id in ["a", "b", "c", "d", "e"] {
+            assert!(start(&dir, id, &["boot_attempts", "boot_count"]));
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+}
