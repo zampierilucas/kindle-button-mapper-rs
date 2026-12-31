@@ -339,6 +339,9 @@ fn run_event_loop(
             match reload::device_config(&cfg.id) {
                 Some(mut fresh) => {
                     info!("[{}] applying reloaded mappings", cfg.id);
+                    if gamepad && fresh.is_unmapped() {
+                        fresh.apply_default_layout();
+                    }
                     if let Some(globals) = reload::settings() {
                         *settings = globals;
                     }
